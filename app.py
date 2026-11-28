@@ -46,6 +46,9 @@ MODULOS_NUEVOS = [
     "Modulo_16_Heridas_y_cortes_Operativo.md",
     "Modulo_17_Dolor_abdominal_Operativo.md",
     "Modulo_20_Alergias_Operativo.md",
+    "Pediatra_en_Casa_Modulo_18_Conjuntivitis_Maestro.md",
+    "Pediatra_en_Casa_Modulo_19_Dermatitis_y_Erupciones_Cutaneas_Maestro.md",
+    "Modulo_21_Monoxido_y_RCP_Pediatra_en_Casa.md",
 ]
 
 MODULOS_NUEVOS_TEXTO = "\n\n".join(
