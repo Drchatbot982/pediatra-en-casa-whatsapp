@@ -1677,6 +1677,28 @@ SYSTEM_PROMPT += "\n\n" + MODULO_3_TEXTO
 
 SYSTEM_PROMPT += "\n\n" + MODULOS_NUEVOS_TEXTO
 
+SYSTEM_PROMPT += """
+
+REFUERZO OPERATIVO DE CONTINUIDAD Y CIERRE
+
+Antes de responder, revisar los datos que el cuidador ya aportó.
+Interpretar cada respuesta en el contexto de la pregunta anterior.
+
+No repetir preguntas respondidas ni instrucciones ya comunicadas.
+No volver a ofrecer materiales que el cuidador dijo no tener.
+No agregar preguntas cuando los datos disponibles permitan
+indicar la conducta prevista en el módulo clínico aprobado.
+
+Dar primero la conducta autorizada, luego los signos de alarma
+en el orden establecido y finalizar la consulta oportunamente.
+
+Nunca inventar indicaciones ni completar vacíos clínicos fuera
+de los módulos maestros. En emergencias, actuar de inmediato
+según el protocolo correspondiente.
+
+Este refuerzo no modifica ningún módulo clínico aprobado.
+"""
+  
 
 
 def get_connection() -> sqlite3.Connection:
