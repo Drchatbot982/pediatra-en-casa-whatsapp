@@ -1,9 +1,12 @@
-"""Conservative send-time guard. Never invent or alter approved clinical doses."""
+"""Laboratory output guard. Clinical review uses the existing master modules.
+Not a deterministic certification of clinical doses. Never enable for families.
+"""
 import re
-DRUG = re.compile(r"\b(?:ibuprofeno|paracetamol|dipirona|metamizol|cetirizina|loratadina|desloratadina|levocetirizina|salbutamol|budesonida)\b", re.I)
-DOSE = re.compile(r"\b\d+(?:[,.]\d+)?\s*(?:ml|mililitros?|gotas?|puffs?|mg)\b", re.I)
 
-def revisar_salida(texto: str, episodio: str) -> str:
-    if DRUG.search(texto) and DOSE.search(texto):
-        return "No puedo confirmar con seguridad la dosis de ese medicamento en este momento. Consultá con un profesional de salud antes de administrarlo. Si hay una emergencia, acudí a una guardia."
+INTERNAL = re.compile(r"\bmg\s*/\s*kg\b|\bmiligramos?\s+por\s+kilo", re.I)
+FALLBACK = "No puedo confirmar con seguridad esta indicación. Consultá con un profesional de salud. Si hay una emergencia, acudí a una guardia."
+
+def revisar_salida(texto: str, episodio: str, *, aprobado_por_modulos: bool = False) -> str:
+    if not aprobado_por_modulos or not texto.strip() or INTERNAL.search(texto):
+        return FALLBACK
     return texto
