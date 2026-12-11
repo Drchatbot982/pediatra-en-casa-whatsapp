@@ -1838,6 +1838,8 @@ def save_message(payload: dict[str, Any]) -> bool:
 
 @app.get("/")
 def dashboard() -> str:
+    if not os.environ.get("ADMIN_DASHBOARD_TOKEN") or request.headers.get("X-Admin-Token") != os.environ.get("ADMIN_DASHBOARD_TOKEN"):
+        return jsonify({"error":"Forbidden"}), 403
     return render_template(
         "index.html",
         messages=get_messages(),
@@ -1866,93 +1868,49 @@ def healthz() -> Response:
 
 @app.get("/messages")
 def messages_api() -> Response:
+    if not os.environ.get("ADMIN_DASHBOARD_TOKEN") or request.headers.get("X-Admin-Token") != os.environ.get("ADMIN_DASHBOARD_TOKEN"):
+        return jsonify({"error":"Forbidden"}), 403
     return jsonify({"messages": get_messages()})
 
 
 @app.post("/webhook/whatsapp")
 def whatsapp_webhook() -> Response:
-    if signature_validation_enabled():
-        if not os.environ.get("TWILIO_AUTH_TOKEN"):
-            return jsonify({"error": "TWILIO_AUTH_TOKEN is not configured"}), 503
-        if not twilio_signature_is_valid():
-            return jsonify({"error": "Invalid Twilio signature"}), 403
-
+    # Laboratory only: explicit allowlist and authenticated Twilio requests.
+    if not twilio_signature_is_valid():
+        return jsonify({"error": "Invalid Twilio signature"}), 403
     payload = request.form.to_dict(flat=True)
-    if not payload:
-        return jsonify({"error": "Expected Twilio form-encoded payload"}), 400
-
-    save_message(payload)
-    message = str(payload.get("Body") or "").strip()
-    if not message:
-            message = "Hola"
-    def process_whatsapp_message(payload, message):
-        
+    sender = payload.get("From", "")
+    recipient = payload.get("To", "")
+    allowed = {x.strip() for x in os.environ.get("PEC_TEST_SENDERS", "").split(",") if x.strip()}
+    if sender not in allowed or not recipient or not payload.get("MessageSid"):
+        return Response("<Response></Response>", mimetype="application/xml")
+    with processing_lock:
+        if not save_message(payload):
+            return Response("<Response></Response>", mimetype="application/xml")
+    def process():
         with processing_lock:
-            print("BACKGROUND THREAD STARTED", flush=True)
             try:
-                user_number = payload.get("From")
-                bot_number = payload.get("To")
-
-                with get_connection() as connection:
-                    rows = connection.execute(
-                        """
-                    SELECT sender, recipient, body
-                    FROM (
-                        SELECT id, sender, recipient, body
-                        FROM messages
-                        WHERE (sender = ? AND recipient = ?)
-                           OR (sender = ? AND recipient = ?)
-                        ORDER BY id DESC
-                        LIMIT 48
-                    )
-                    ORDER BY id ASC
-                    """,
-                    (user_number, bot_number, bot_number, user_number),
-                ).fetchall()
-
-                conversation = []
-                for row in rows:
-                    body = (row["body"] or "").strip()
-                    if body:
-                        role = "user" if row["sender"] == user_number else "assistant"
-                        conversation.append({"role": role, "content": body})
-                print(f"HISTORY SENT TO OPENAI ({len(conversation)} messages): {conversation}", flush=True)
-                response = client.responses.create(
-                    model="gpt-5-mini",
-                    instructions=SYSTEM_PROMPT,
-                    input=conversation,
-                    max_output_tokens=3000,
-                )
-                reply = response.output_text or "No pude generar una respuesta. Por favor, intenta nuevamente."
-                print(f"OpenAI reply length: {len(response.output_text or '')}")
-                print(f"OpenAI status: {response.status}, incomplete_details: {response.incomplete_details}")
-            except Exception as e:
-                print(f"OpenAI error: {e}")
-                reply = "En este momento no puedo responder. Por favor, intenta nuevamente en unos minutos."
-        account_sid = os.environ.get("TWILIO_ACCOUNT_SID")
-        auth_token = os.environ.get("TWILIO_AUTH_TOKEN")
-        to_number = payload.get("From")
-        from_number = payload.get("To")
-        twilio_client = Client(account_sid, auth_token)
-        sent_message = twilio_client.messages.create(
-        body=reply,
-        from_=from_number,
-        to=to_number
-)
-
-        save_message({
-            "MessageSid": sent_message.sid,
-            "From": from_number,
-            "To": to_number,
-            "Body": reply,
-            "ProfileName": "Dr. Sebastián",
-            "NumMedia": "0",
-        })
-        
-        
-    threading.Thread(target=process_whatsapp_message, args=(payload, message), daemon=True).start()
-    return Response("<Response></Response>", mimetype="application/xml")
-    
+                from v7_audio import incoming_text, audio_url
+                from puerta_autorizacion import autorizar
+                message = incoming_text(payload, client)
+                with get_connection() as conn:
+                    conn.execute("UPDATE messages SET body=? WHERE message_sid=?", (message, payload["MessageSid"]))
+                    rows = conn.execute("SELECT sender,body FROM messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) ORDER BY id DESC LIMIT 48", (sender,recipient,recipient,sender)).fetchall()
+                history = [{"role":"user" if r["sender"]==sender else "assistant","content":r["body"]} for r in reversed(rows) if r["body"]]
+                model = os.environ.get("OPENAI_MODEL","gpt-5-mini")
+                response = client.responses.create(model=model,instructions=SYSTEM_PROMPT,input=history,max_output_tokens=3000)
+                reply, _ = autorizar(client,model,SYSTEM_PROMPT,history,response.output_text or "",sender)
+                kwargs = {"body":reply,"from_":recipient,"to":sender}
+                if os.environ.get("WHATSAPP_VOICE_REPLIES") == "1":
+                    url = audio_url(reply,client)
+                    if url:
+                        kwargs["media_url"]=[url]
+                sent = Client(os.environ.get("TWILIO_ACCOUNT_SID"),os.environ.get("TWILIO_AUTH_TOKEN")).messages.create(**kwargs)
+                save_message({"MessageSid":sent.sid,"From":recipient,"To":sender,"Body":reply})
+            except Exception:
+                app.logger.exception("V7 laboratory processing failed")
+    threading.Thread(target=process,daemon=True).start()
+    return Response("<Response></Response>",mimetype="application/xml")
 
 
 @app.errorhandler(404)
