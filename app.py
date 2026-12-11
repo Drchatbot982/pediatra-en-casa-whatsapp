@@ -1913,6 +1913,12 @@ def whatsapp_webhook() -> Response:
     return Response("<Response></Response>",mimetype="application/xml")
 
 
+@app.get("/audio/<token>.mp3")
+def audio_endpoint(token):
+    from v7_audio import serve_audio
+    return serve_audio(token)
+
+
 @app.errorhandler(404)
 def not_found(_error: Any) -> tuple[str, int]:
     return render_template("404.html"), 404
