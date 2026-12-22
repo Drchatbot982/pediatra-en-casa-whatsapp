@@ -2,11 +2,39 @@
 import json
 import logging
 import re
+import unicodedata
 
 FALLBACK = 'No puedo confirmar con seguridad esta indicación. Consultá con un profesional de salud. Si hay una emergencia, acudí a una guardia.'
 RULES = '''Revisá la respuesta candidata exclusivamente contra los módulos maestros adjuntos y el historial del episodio. No uses conocimientos externos ni inventes fuentes. Rechazá si falta evidencia para cualquier indicación clínica, dosis, concentración, edad, peso cuando corresponda, contraindicación, frecuencia, vía o procedimiento. Respetá referencias entre módulos y verificá aritmética y unidades; no confundas gotas y lavado nasal. No autorices vapor caliente. No repitas preguntas respondidas ni tratamientos salvo dato nuevo que lo justifique. Aclará ambigüedades relevantes. Verificá preguntas indispensables antes del tratamiento, condiciones de alternativas excepcionales, signos de alarma según módulo, lenguaje sencillo, cierre oportuno y capacidades reales (no prometer llamadas). No suprimas derivaciones urgentes. Si falta evidencia, rechazá; no inventes una corrección. Devolvé exclusivamente JSON con aprobado (booleano), evidencia (lista de citas textuales exactas del maestro), motivo (texto).'''
 
 _LOGGER = logging.getLogger("gunicorn.error")
+_TYPOGRAPHIC_EQUIVALENTS = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u2013": "-", "\u2014": "-", "\u00a0": " ",
+})
+
+
+def _normalize_exact_quote(value):
+    """Normalize typography only; do not allow paraphrases or reordered text."""
+    if not isinstance(value, str):
+        return ""
+    normalized = unicodedata.normalize("NFKC", value).translate(_TYPOGRAPHIC_EQUIVALENTS)
+    return re.sub(r"\s+", " ", normalized).strip().casefold()
+
+
+def _evidence_match(evidence, maestro):
+    if not isinstance(evidence, list) or not evidence:
+        return "none"
+    if all(isinstance(q, str) and len(q.strip()) >= 12 and q in maestro for q in evidence):
+        return "exact"
+    normalized_master = _normalize_exact_quote(maestro)
+    if all(
+        len(_normalize_exact_quote(q)) >= 12 and
+        _normalize_exact_quote(q) in normalized_master
+        for q in evidence
+    ):
+        return "normalized"
+    return "none"
 
 
 def revisar_candidata(client, model, maestro, historial, texto):
@@ -23,19 +51,16 @@ def revisar_candidata(client, model, maestro, historial, texto):
         model_approved = d.get('aprobado') is True
         evidence_is_list = isinstance(evidence, list)
         evidence_count = len(evidence) if evidence_is_list else 0
-        evidence_exact = bool(
-            evidence_is_list and evidence and
-            all(isinstance(q, str) and len(q.strip()) >= 12 and q in maestro for q in evidence)
-        )
-        if model_approved and evidence_exact:
+        evidence_match = _evidence_match(evidence, maestro)
+        if model_approved and evidence_match != "none":
             _LOGGER.info(
-                "PEC_GATE review=approved evidence_count=%s evidence_exact=true",
-                evidence_count,
+                "PEC_GATE review=approved evidence_count=%s evidence_match=%s",
+                evidence_count, evidence_match,
             )
             return texto, True
         _LOGGER.info(
-            "PEC_GATE review=rejected model_approved=%s evidence_count=%s evidence_exact=%s",
-            str(model_approved).lower(), evidence_count, str(evidence_exact).lower(),
+            "PEC_GATE review=rejected model_approved=%s evidence_count=%s evidence_match=%s",
+            str(model_approved).lower(), evidence_count, evidence_match,
         )
     except Exception as exc:
         _LOGGER.warning(
