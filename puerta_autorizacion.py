@@ -14,6 +14,8 @@ _SALUDOS = frozenset({
     "hola, doctor", "hola, doctor sebastian", "hola, dr sebastian",
     "hola, dr. sebastian", "hola, sebastian",
 })
+_LOGGER = logging.getLogger("gunicorn.error")
+
 
 def _saludo_exacto(texto):
     if not isinstance(texto, str):
@@ -22,6 +24,7 @@ def _saludo_exacto(texto):
                      if not unicodedata.combining(c))
     normal = re.sub(r"\s+", " ", normal).strip().strip("¡!¿?., ").strip()
     return normal in _SALUDOS
+
 
 def _inicio_sin_consulta(historial):
     # No keyword or substring shortcut. No clinical or previously substantive turns.
@@ -43,6 +46,7 @@ def _inicio_sin_consulta(historial):
             return False
     return True
 
+
 def autorizar(client, model, maestro, historial, candidata, episodio, cierre=False):
     # Deterministic authorization of the master's exact welcome, not of generated
     # text. Greeting plus symptoms, previous clinical context, and any other input
@@ -50,11 +54,19 @@ def autorizar(client, model, maestro, historial, candidata, episodio, cierre=Fal
     if isinstance(maestro, str) and BIENVENIDA in maestro and _inicio_sin_consulta(historial):
         seguro = revisar_salida(BIENVENIDA, episodio, aprobado_por_modulos=True)
         if seguro == BIENVENIDA:
-            logging.getLogger("gunicorn.error").info("PEC_GATE greeting=approved_master")
+            _LOGGER.info("PEC_GATE greeting=approved_master")
         return seguro, False
 
     texto, aprobado = revisar_candidata(client, model, maestro, historial, candidata)
     if not aprobado or texto != candidata:
+        _LOGGER.info(
+            "PEC_GATE final=fallback review_approved=%s candidate_unchanged=%s",
+            str(bool(aprobado)).lower(), str(texto == candidata).lower(),
+        )
         return FALLBACK, False
     seguro = revisar_salida(texto, episodio, aprobado_por_modulos=True)
+    if seguro != texto:
+        _LOGGER.info("PEC_GATE final=fallback output_guard=blocked")
+    else:
+        _LOGGER.info("PEC_GATE final=approved output_guard=passed")
     return seguro, bool(cierre and seguro == candidata)
