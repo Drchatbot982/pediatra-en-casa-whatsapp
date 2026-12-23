@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: pec-v7-lab-indexada-20261223
+    runtime: python
+    plan: free
+    region: virginia
+    branch: lab-v7-barrera-indexada-20261223
+    autoDeployTrigger: "off"
+    buildCommand: pip install -r requirements.txt && python lab_indexada/run.py
+    startCommand: python lab_indexada/health.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: PEC_LAB_RUN
+        value: "YES"
+      - key: OPENAI_API_KEY
+        fromService:
+          type: web
+          name: pediatra-en-casa-whatsapp-1
+          envVarKey: OPENAI_API_KEY
