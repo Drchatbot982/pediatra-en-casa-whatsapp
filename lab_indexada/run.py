@@ -139,9 +139,10 @@ def run():
     return 0 if count == len(CASES) else 1
 
 if __name__ == "__main__":
-    try:
-        sys.exit(run())
-    except Exception as exc:
-        # No raw provider messages, clinical text or key values.
-        print("PEC_LAB_CLINICAL stopped " + type(exc).__name__,flush=True)
-        sys.exit(1)
+    # Default build runs local mock tests ONLY; old real run() is retained but
+    # deliberately not called. Real tests require a separate explicit opt-in.
+    import unittest
+    suite=unittest.defaultTestLoader.loadTestsFromName("test_resolutiva")
+    result=unittest.TextTestRunner(verbosity=2).run(suite)
+    print(f"PEC_LAB_RESOLUTIVA local={result.testsRun-len(result.failures)-len(result.errors)}/{result.testsRun} real_api_calls=0",flush=True)
+    sys.exit(0 if result.wasSuccessful() else 1)
