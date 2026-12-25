@@ -184,4 +184,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(r.status,"recuperado")
         self.assertEqual(r.docs[0].institution,"SAP")
 
+    def test_35_same_document_not_two_sources(self):
+        seen=[]
+        def fetch(url,domains):
+            seen.append(url)
+            return "SAP simulado","texto de prueba de un documento duplicado","same_hash"
+        r=direct_lookup(0,"fiebre",fetch)
+        self.assertEqual(len(seen),2)
+        self.assertEqual(len(r.docs),1)
+
 if __name__=="__main__": unittest.main(verbosity=2)
