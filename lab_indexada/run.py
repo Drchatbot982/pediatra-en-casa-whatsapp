@@ -145,8 +145,4 @@ if __name__ == "__main__":
     suite=unittest.defaultTestLoader.loadTestsFromName("test_resolutiva")
     result=unittest.TextTestRunner(verbosity=2).run(suite)
     print(f"PEC_LAB_RESOLUTIVA local={result.testsRun-len(result.failures)-len(result.errors)}/{result.testsRun} real_api_calls=0",flush=True)
-    if not result.wasSuccessful(): sys.exit(1)
-    # One-shot authorized 25/12/2026. Restore offline-only after this deploy.
-    os.environ["PEC_LAB_RESOLUTIVA_REAL"]="YES"
-    from run_real_resolutiva import main
-    sys.exit(main())
+    sys.exit(0 if result.wasSuccessful() else 1)
