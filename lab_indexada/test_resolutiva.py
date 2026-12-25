@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace as NS
 from clinical_cases import CASES
 from run import MODEL, read_master
-from fuentes_resolutiva import Evidence, SearchResult, TIERS, authorized_url, lookup
+from fuentes_resolutiva import Evidence, SearchResult, TIERS, authorized_url, lookup, direct_lookup
 from resolutiva import run_gate, NO_CONFIRMADA, SIN_VERIFICACION, URGENT_TEMPLATES
 
 MASTER=read_master()
@@ -167,5 +167,21 @@ class Tests(unittest.TestCase):
         c=Client(decision("vacio",gap=True),"texto",decision(external=["PEC-X1-1"],gap=True,quote="cita textual inventada y no recuperada"))
         def search(*a):return SearchResult("recuperado",(Evidence("PEC-X1-1","SAP","https://sap.org.ar/guia","test","texto recuperado simulado","digest_lab"),))
         self.assertEqual(self.run_case(c,search=search).status,"no_verificado")
+
+    def test_32_direct_catalog_on_search_failure(self):
+        c=Client(TimeoutError());seen=[]
+        def fetch(url,domains):
+            seen.append(url);return "Documento SAP simulado","texto obtenido directamente de fuente oficial, simulado","digest_lab"
+        r=lookup(c,MODEL,0,"diarrea",fetch)
+        self.assertEqual(r.status,"recuperado");self.assertEqual(len(c.calls),1)
+        self.assertTrue(seen[0].startswith("https://www.sap.org.ar/"))
+    def test_33_direct_catalog_missing_means_not_verified(self):
+        c=Client(TimeoutError())
+        r=lookup(c,MODEL,1,"diarrea",lambda *args: self.fail("unknown direct source"))
+        self.assertEqual(r.status,"busqueda_fallida")
+    def test_34_direct_access_without_any_api(self):
+        r=direct_lookup(0,"diarrea",lambda *args:("Documento simulado","contenido documental simulado","hash_lab"))
+        self.assertEqual(r.status,"recuperado")
+        self.assertEqual(r.docs[0].institution,"SAP")
 
 if __name__=="__main__": unittest.main(verbosity=2)
