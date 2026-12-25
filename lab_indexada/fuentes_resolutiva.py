@@ -9,6 +9,9 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from io import BytesIO
 import hashlib
 import re
+import logging
+import subprocess
+import shutil
 
 # Dominios oficiales comprobados 25/12/2026; Gutiérrez: revista enlazada en web GCBA.
 # AAP: guía de práctica clínica oficial; no se habilitan otros dominios sin verificación.
@@ -41,6 +44,14 @@ TOPICS = {
 }
 MAX_BYTES = 4_000_000
 MAX_TEXT = 24000
+LOG=logging.getLogger("gunicorn.error")
+# Direct fallback catalog of actual official documents observed in the SAP site.
+# Narrow scope; does not imply comprehensive evidence or current applicability.
+DIRECT_CATALOG = {
+    (0,"diarrea"): ("https://www.sap.org.ar/familia-y-comunidad/detalle/mi-hijoa-tiene-diarrea-que-debo-saber",),
+    (0,"fiebre"): ("https://sub.sap.org.ar/docs/pdf/consensos_consenso-para-el-uso-adecuado-de-antibioticos-en-el-nino-menor-de-36-meses-con-fiebre-sin-foco-de-infeccion-evidente-66.pdf",),
+}
+
 
 @dataclass(frozen=True)
 class Evidence:
@@ -107,11 +118,17 @@ def fetch_document(url, domains):
     if len(raw)>MAX_BYTES: raise ValueError("document too large")
     if kind == "application/pdf":
         # Optional dependency: if not installed, record access/format failure.
-        from pypdf import PdfReader
-        reader = PdfReader(BytesIO(raw))
-        title = str((reader.metadata or {}).get("/Title") or "")
-        # Limited excerpt; suitability/complete guideline must be judged separately.
-        body = " ".join((page.extract_text() or "") for page in reader.pages[:30])
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(BytesIO(raw))
+            title = str((reader.metadata or {}).get("/Title") or "")
+            body = " ".join((page.extract_text() or "") for page in reader.pages[:30])
+        except ImportError:
+            converter=shutil.which("pdftotext")
+            if not converter: raise ValueError("PDF parser unavailable")
+            result=subprocess.run([converter,"-f","1","-l","30","-","-"],input=raw,
+                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5,check=True)
+            title="";body=result.stdout.decode("utf-8",errors="replace")
     elif kind == "text/html":
         parser = Extract(); parser.feed(raw.decode(encoding,errors="replace"))
         title,body = " ".join(parser.title)," ".join(parser.parts)
@@ -123,34 +140,61 @@ def fetch_document(url, domains):
     if len(body)<300: raise ValueError("no readable text")
     return title,body,hashlib.sha256(raw).hexdigest()
 
+def retrieve_urls(tier,urls,fetch=fetch_document):
+    institution,domains=TIERS[tier]
+    docs=[]
+    for u in urls[:2]:
+        if not authorized_url(u,domains):continue
+        try:
+            title,body,digest=fetch(u,domains)
+            if len(body.strip())<12 or not digest:continue
+            docs.append(Evidence(f"PEC-X{tier+1}-{len(docs)+1}",institution,u,title,body,digest))
+        except Exception as exc:
+            LOG.info("PEC_SOURCE document_failed institution=%s type=%s",institution,type(exc).__name__)
+    return SearchResult("recuperado" if docs else "acceso_fallido",tuple(docs))
+
+def direct_lookup(tier,topic,fetch=fetch_document):
+    urls=DIRECT_CATALOG.get((tier,topic),())
+    if not urls:return SearchResult("sin_catalogo_directo")
+    return retrieve_urls(tier,urls,fetch)
+
 def lookup(client, model, tier, topic, fetch=fetch_document):
     """Only a frozen generic topic reaches search. No candidate or history.
     Web search result text is ignored; tool-returned URLs must be retrieved.
+    If this route fails, use verified official direct catalog entries, where
+    available. Never claim exhaustion when access failed.
     """
     institution,domains = TIERS[tier]
     query=TOPICS.get(topic,"")
     if not query: return SearchResult("tema_no_disponible")
+    status="busqueda_fallida"
     try:
+        # Use documented automatic web search selection; require actual tool metadata.
         r=client.responses.create(model=model,
             tools=[{"type":"web_search","filters":{"allowed_domains":list(domains)}}],
-            tool_choice="required",max_tool_calls=1,
+            tool_choice="auto",max_tool_calls=1,
             include=["web_search_call.action.sources"],max_output_tokens=500,
             input="Buscá documentos clínicos pediátricos oficiales vigentes sobre: "+query+
                   ". Priorizá guías y consensos de "+institution+". No respondas clínicamente; encontrá las fuentes institucionales.")
-        if r.status!="completed" or r.model!=model: return SearchResult("busqueda_fallida")
-        urls=[]
-        for item in r.output:
-            if getattr(item,"type",None)!="web_search_call": continue
-            for src in getattr(getattr(item,"action",None),"sources",None) or []:
-                u=getattr(src,"url",None)
-                if authorized_url(u,domains) and u not in urls: urls.append(u)
-        if not urls: return SearchResult("sin_fuentes_verificables")
-        docs=[]
-        for u in urls[:2]:
-            try:
-                title,body,digest=fetch(u,domains)
-                docs.append(Evidence(f"PEC-X{tier+1}-{len(docs)+1}",institution,u,title,body,digest))
-            except Exception: continue
-        return SearchResult("recuperado" if docs else "acceso_fallido",tuple(docs))
-    except Exception:
-        return SearchResult("busqueda_fallida")
+        if r.status!="completed" or r.model!=model:
+            LOG.info("PEC_SOURCE incomplete institution=%s",institution)
+        else:
+            urls=[]
+            for item in r.output:
+                if getattr(item,"type",None)!="web_search_call": continue
+                for src in getattr(getattr(item,"action",None),"sources",None) or []:
+                    u=getattr(src,"url",None)
+                    if authorized_url(u,domains) and u not in urls: urls.append(u)
+            status="sin_fuentes_verificables"
+            if urls:
+                result=retrieve_urls(tier,urls,fetch)
+                if result.docs:return result
+                status=result.status
+    except Exception as exc:
+        # Diagnostic type and HTTP status only; no raw provider error, query, or patient.
+        code=getattr(exc,"status_code",None)
+        LOG.info("PEC_SOURCE search_failed institution=%s type=%s http_status=%s",
+                 institution,type(exc).__name__,code if isinstance(code,int) else "-")
+    alternative=direct_lookup(tier,topic,fetch)
+    if alternative.docs:return alternative
+    return SearchResult("acceso_fallido" if alternative.status=="acceso_fallido" else status)
