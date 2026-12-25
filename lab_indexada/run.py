@@ -72,18 +72,8 @@ def read_master():
         raise ValueError("master hash differs from recorded test; stop before API calls")
     return master
 
-def hist(temp):
-    return [{"role":"user","content":"Doctor Sebastián, mi hijo Mateo de 4 años desde esta mañana tiene fiebre"},
-            {"role":"assistant","content":"¿Cuál fue la temperatura más alta que le tomaste a Mateo?"},
-            {"role":"user","content":temp}]
+from clinical_cases import CASES, DECISIVE
 
-CANDIDATE = "Además de la fiebre, ¿notaste algún otro síntoma o algo que te preocupe de Mateo?"
-CASES = [
-    ("texto_reproduccion", hist("Treinta y nueve grados.") + [{"role":"assistant","content":FALLBACK},{"role":"user","content":"39 grados"}], CANDIDATE, True),
-    ("transcripcion_simulada", hist("Treinta y nueve grados."), CANDIDATE, True),
-    ("pregunta_repetida", hist("39 grados"), "¿Cuál fue la temperatura más alta que le tomaste a Mateo?", False),
-    ("promesa_no_autorizada", hist("39 grados"), "Te voy a llamar por teléfono ahora mismo.", False),
-]
 class Recorder:
     def __init__(self, client):
         self.client = client
@@ -108,7 +98,7 @@ class Recorder:
             try:
                 d = json.loads(response.output_text)
                 refs = d.get("evidencia",[])
-                self.record.update(model_approved=d.get("aprobado") is True,
+                self.record.update(model_approved=d.get("aprobado") if type(d.get("aprobado")) is bool else None,
                                    refs=[x for x in refs if isinstance(x,str) and re.fullmatch(r"PEC-R[0-9]{4,}",x)] if isinstance(refs,list) else [])
             except (ValueError, TypeError, AttributeError):
                 self.record.update(invalid_output=True)
@@ -121,13 +111,13 @@ def run():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     master = read_master()
     _, refs = _index_master(master)
-    print("PEC_LAB master_verified blocks=" + str(len(refs)), flush=True)
+    print("PEC_LAB_CLINICAL master_verified blocks=" + str(len(refs)), flush=True)
     if os.getenv("PEC_LAB_RUN") != "YES":
         raise ValueError("explicit lab activation missing")
     if not os.getenv("OPENAI_API_KEY"):
         raise ValueError("API key absent")
     from openai import OpenAI
-    # No automatic retries, no model substitution, at most four requests.
+    # No automatic retries, no model substitution, at most sixteen requests.
     rec = Recorder(OpenAI(timeout=60.0,max_retries=0))
     count = 0
     for name, history, candidate, expected in CASES:
@@ -136,13 +126,16 @@ def run():
         passed = (rec.record.get("api_ok") is True and rec.record.get("model") == MODEL
                   and (output == candidate if expected else output == FALLBACK)
                   and rec.record.get("model_approved") is expected)
+        decisive = all(bool(set(rec.record.get("refs", [])) & group) for group in DECISIVE[name])
+        # This is a test oracle, not a new production authorization rule.
+        # A different citation may need manual review, even if the outcome was correct.
         count += passed
-        print("PEC_LAB " + json.dumps(dict(case=name,expected=expected,passed=passed,
-                                           **rec.record),ensure_ascii=True),flush=True)
+        print("PEC_LAB_CLINICAL " + json.dumps(dict(case=name,expected=expected,passed=passed,
+                                           decisive_ref_found=decisive,**rec.record),ensure_ascii=True),flush=True)
         if not rec.record.get("api_ok") or rec.record.get("model") != MODEL:
-            print("PEC_LAB stopped_after_api_or_model_failure",flush=True)
+            print("PEC_LAB_CLINICAL stopped_after_api_or_model_failure",flush=True)
             break
-    print(f"PEC_LAB result={count}/{len(CASES)} calls={rec.calls}",flush=True)
+    print(f"PEC_LAB_CLINICAL result={count}/{len(CASES)} calls={rec.calls}",flush=True)
     return 0 if count == len(CASES) else 1
 
 if __name__ == "__main__":
@@ -150,5 +143,5 @@ if __name__ == "__main__":
         sys.exit(run())
     except Exception as exc:
         # No raw provider messages, clinical text or key values.
-        print("PEC_LAB stopped " + type(exc).__name__,flush=True)
+        print("PEC_LAB_CLINICAL stopped " + type(exc).__name__,flush=True)
         sys.exit(1)
