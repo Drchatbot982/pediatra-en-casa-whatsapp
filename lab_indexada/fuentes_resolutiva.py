@@ -143,11 +143,13 @@ def fetch_document(url, domains):
 def retrieve_urls(tier,urls,fetch=fetch_document):
     institution,domains=TIERS[tier]
     docs=[]
+    seen_digests=set()
     for u in urls[:2]:
         if not authorized_url(u,domains):continue
         try:
             title,body,digest=fetch(u,domains)
-            if len(body.strip())<12 or not digest:continue
+            if len(body.strip())<12 or not digest or digest in seen_digests:continue
+            seen_digests.add(digest)
             docs.append(Evidence(f"PEC-X{tier+1}-{len(docs)+1}",institution,u,title,body,digest))
         except Exception as exc:
             LOG.info("PEC_SOURCE document_failed institution=%s type=%s http_status=%s",institution,type(exc).__name__,getattr(exc,"code","-"))
