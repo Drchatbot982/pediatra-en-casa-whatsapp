@@ -49,7 +49,7 @@ LOG=logging.getLogger("gunicorn.error")
 # Narrow scope; does not imply comprehensive evidence or current applicability.
 DIRECT_CATALOG = {
     (0,"diarrea"): ("https://www.sap.org.ar/familia-y-comunidad/detalle/mi-hijoa-tiene-diarrea-que-debo-saber",),
-    (0,"fiebre"): ("https://sub.sap.org.ar/docs/pdf/consensos_consenso-para-el-uso-adecuado-de-antibioticos-en-el-nino-menor-de-36-meses-con-fiebre-sin-foco-de-infeccion-evidente-66.pdf",),
+    (0,"fiebre"): ("https://www.sap.org.ar/docs/pdf/consensos_consenso-para-el-uso-adecuado-de-antibioticos-en-el-nino-menor-de-36-meses-con-fiebre-sin-foco-de-infeccion-evidente-66.pdf","https://www.sap.org.ar/storage/app/media/pdf/consensos_consenso-para-el-uso-adecuado-de-antibioticos-en-el-nino-menor-de-36-meses-con-fiebre-sin-foco-de-infeccion-evidente-66.pdf",),
 }
 
 
@@ -150,7 +150,7 @@ def retrieve_urls(tier,urls,fetch=fetch_document):
             if len(body.strip())<12 or not digest:continue
             docs.append(Evidence(f"PEC-X{tier+1}-{len(docs)+1}",institution,u,title,body,digest))
         except Exception as exc:
-            LOG.info("PEC_SOURCE document_failed institution=%s type=%s",institution,type(exc).__name__)
+            LOG.info("PEC_SOURCE document_failed institution=%s type=%s http_status=%s",institution,type(exc).__name__,getattr(exc,"code","-"))
     return SearchResult("recuperado" if docs else "acceso_fallido",tuple(docs))
 
 def direct_lookup(tier,topic,fetch=fetch_document):
