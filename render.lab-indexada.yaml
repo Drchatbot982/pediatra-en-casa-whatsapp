@@ -7,7 +7,7 @@ services:
     branch: lab-v7-barrera-indexada-20261223
     autoDeployTrigger: "off"
     buildCommand: pip install -r requirements.txt && python lab_indexada/run.py
-    startCommand: python lab_indexada/health.py
+    startCommand: gunicorn --chdir lab_indexada --workers 1 --threads 4 --bind 0.0.0.0:$PORT pilot_web:app
     healthCheckPath: /healthz
     envVars:
       - key: PEC_LAB_RUN
@@ -17,3 +17,22 @@ services:
           type: web
           name: pediatra-en-casa-whatsapp-1
           envVarKey: OPENAI_API_KEY
+      - key: TWILIO_ACCOUNT_SID
+        fromService:
+          type: web
+          name: pediatra-en-casa-whatsapp-1
+          envVarKey: TWILIO_ACCOUNT_SID
+      - key: TWILIO_AUTH_TOKEN
+        fromService:
+          type: web
+          name: pediatra-en-casa-whatsapp-1
+          envVarKey: TWILIO_AUTH_TOKEN
+      - key: PEC_TEST_SENDERS
+        fromService:
+          type: web
+          name: pediatra-en-casa-whatsapp-1
+          envVarKey: PEC_TEST_SENDERS
+      - key: PEC_PILOT_SANDBOX
+        value: "whatsapp:+14155238886"
+      - key: PEC_PILOT_ENABLED
+        value: "NO"
