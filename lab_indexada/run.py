@@ -142,7 +142,7 @@ if __name__ == "__main__":
     # Default build runs local mock tests ONLY; old real run() is retained but
     # deliberately not called. Real tests require a separate explicit opt-in.
     import unittest
-    suite=unittest.defaultTestLoader.loadTestsFromName("test_resolutiva")
+    suite=unittest.defaultTestLoader.loadTestsFromNames(["test_resolutiva","test_pilot_core","test_pilot_web"])
     result=unittest.TextTestRunner(verbosity=2).run(suite)
-    print(f"PEC_LAB_RESOLUTIVA local={result.testsRun-len(result.failures)-len(result.errors)}/{result.testsRun} real_api_calls=0",flush=True)
-    sys.exit(0 if result.wasSuccessful() else 1)
+    print(f"PEC_LAB_RESOLUTIVA local={result.testsRun-len(result.failures)-len(result.errors)-len(result.skipped)}/{result.testsRun} real_api_calls=0",flush=True)
+    sys.exit(0 if result.wasSuccessful() and not result.skipped else 1)
